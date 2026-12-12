@@ -251,7 +251,10 @@ test("registers an unprobed JEB endpoint without advertising service readiness o
             id: "jeb",
             configured: true,
             available: null,
-            registrationEnvironment: { REA_JEB_MCP_URL: endpoint },
+            registrationEnvironment: {
+              REA_JEB_MCP_URL: endpoint,
+              REA_JEB_MCP_TIMEOUT_MS: "900000",
+            },
             checks: expect.arrayContaining([
               expect.objectContaining({
                 name: "availability",
@@ -285,9 +288,17 @@ test("registers an unprobed JEB endpoint without advertising service readiness o
           id: "jeb",
           configured: true,
           available: null,
-          registrationEnvironment: { REA_JEB_MCP_URL: endpoint },
+          registrationEnvironment: {
+            REA_JEB_MCP_URL: endpoint,
+            REA_JEB_MCP_TIMEOUT_MS: "900000",
+          },
           checks: [
             expect.objectContaining({ name: "registration", ok: true }),
+            expect.objectContaining({
+              name: "request-timeout",
+              ok: true,
+              code: null,
+            }),
             expect.objectContaining({
               name: "availability",
               code: "not_probed",
@@ -368,7 +379,8 @@ test.for([
           id: "jeb",
           configured,
           available: null,
-          registrationEnvironment: {},
+          registrationEnvironment:
+            timeout === undefined ? {} : { REA_JEB_MCP_TIMEOUT_MS: timeout },
           checks: expect.arrayContaining([
             expect.objectContaining({
               name: "registration",

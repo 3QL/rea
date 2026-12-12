@@ -15,9 +15,12 @@ import {
   freezeJsonSnapshot,
   isImmutableJsonSnapshot,
 } from "../domain/immutableJson.js";
-import { serializedJsonValueSchema } from "../domain/jsonValue.js";
+import {
+  jsonValueSchema,
+  serializedJsonValueSchema,
+  type JsonValue,
+} from "../domain/jsonValue.js";
 import { analysisOperationInputErrorFromIssues } from "../domain/inputIssueProjection.js";
-import type { JsonValue } from "../domain/jsonValue.js";
 import { err, ok, type Result } from "../domain/result.js";
 import type {
   AnalysisExecution,
@@ -133,6 +136,34 @@ export class ProviderOperationService<
     );
   }
 }
+
+/** Normalize the source receipt before parsing its operation-specific facts. */
+export const parseProviderJsonReport = <Schema extends z.ZodType>(
+  operation: string,
+  result: unknown,
+  schema: Schema,
+  nonJsonMessage: string,
+  malformedMessage: string,
+): Result<
+  { readonly source: JsonValue; readonly facts: z.output<Schema> },
+  AnalysisOutputError
+> => {
+  const json = jsonValueSchema.safeParse(result);
+  if (!json.success)
+    return err(
+      new AnalysisOutputError(operation, nonJsonMessage, { cause: json.error }),
+    );
+
+  const report = schema.safeParse(json.data);
+  if (!report.success)
+    return err(
+      new AnalysisOutputError(operation, malformedMessage, {
+        cause: report.error,
+      }),
+    );
+
+  return ok({ source: json.data, facts: report.data });
+};
 
 /** Classify completion after Evidence assembly, preserving facts on late abort. */
 export const completeProviderEvidence = (

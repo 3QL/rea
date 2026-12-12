@@ -63,7 +63,7 @@ import {
 } from "../process/ProviderProcess.js";
 import { resolveWindowsProviderExecutable } from "../composition/resolveWindowsProviderExecutable.js";
 import { adbEvidenceParameters } from "../domain/adb/adbEvidenceParameters.js";
-import { adbArguments } from "./AdbCommand.js";
+import { adbArguments, adbExitFailure } from "./AdbCommand.js";
 
 const PACKAGE_ENV = "REA_ADB_UI_PACKAGE";
 const DEFAULT_PACKAGE = "dev.rea.uiautomator";
@@ -554,11 +554,33 @@ export class AdbUiRunner {
                         },
                       ),
                     },
-                    dialect: (_outcome, details) =>
-                      new AnalysisProtocolError(
-                        "ADB UI transport failed",
-                        details,
-                      ),
+                    // An exited adb verdict (offline, unauthorized, ...) is
+                    // owned by the shared ADB classifier, as on the non-UI
+                    // path; only outcomes without an exit keep the generic
+                    // transport failure. Cleanup ownership stays with #send.
+                    dialect: (outcome, details) =>
+                      outcome.kind !== "exited" ||
+                      outcome.exitCode === null ||
+                      outcome.output === undefined
+                        ? new AnalysisProtocolError(
+                            "ADB UI transport failed",
+                            details,
+                          )
+                        : adbExitFailure(
+                            operation,
+                            { device: serial },
+                            {
+                              stdout: Buffer.from(
+                                outcome.output.snapshot.stdout.text,
+                                "utf8",
+                              ),
+                              stderr: outcome.output.snapshot.stderr.text,
+                              exitCode: outcome.exitCode,
+                              capturedOutput:
+                                details.capturedOutput ??
+                                capturedProviderOutput(outcome.output.snapshot),
+                            },
+                          ),
                   })));
       const inspection = processInspectionFailure(cause);
       // Running command supervisors already belong to #commands. Adopt only

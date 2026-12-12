@@ -13,6 +13,7 @@ import { adbUiInputSchemas } from "../../../../src/domain/adb/adbUiAnalysis.js";
 import { AnalysisOutputError } from "../../../../src/domain/analysisErrorCore.js";
 import { projectAnalysisError } from "../../../../src/domain/analysisErrorProjection.js";
 import { parseEvidence } from "../../../../src/domain/evidence.js";
+import { parseEvidenceBundle } from "../../../../src/domain/evidenceBundle.js";
 import { AdbDeviceAnalysisService } from "../../../../src/application/adb/AdbDeviceAnalysisService.js";
 import { toolContract } from "../../../../src/contracts/toolContracts.js";
 import { createApplicationMcpHarness } from "../../../fixtures/applicationMcpHarness.js";
@@ -129,6 +130,7 @@ const reply = result => {
 const jobFile = id => path.join(root, 'job-' + id + '.json');
 if (request.operation === 'ping') {
   if(mode.require_server_start && !fs.existsSync(path.join(root,'server-started'))) throw new Error('UI ping preceded explicit server startup');
+  if(mode.ping_offline) { console.error('error: device offline'); process.exit(1); }
   if(mode.kind === 'unavailable') console.log('Broadcast completed: result=0');
   else {
     reply({runner,socket_path:'files/rea-ui-${instance}.sock'});
@@ -921,6 +923,20 @@ it("does not contact the UI runner when shared server startup fails", async () =
       code: "ENOENT",
     },
   );
+});
+
+it("classifies an offline device at UI ping through the shared ADB verdict owner", async () => {
+  const { service, setMode } = await fixture({ ping_offline: true });
+  const result = await service.execute("inspect_adb_ui", scope);
+  if (result.ok) throw new Error("Expected the offline device refusal");
+  expect(projectAnalysisError(result.error)).toMatchObject({
+    code: "unsupported_target",
+  });
+  expect(projectAnalysisError(result.error).message).toContain("offline");
+  // The refusal owns no pending runner request: once the device returns,
+  // the same provider admits the next UI call.
+  await setMode({});
+  expect((await service.execute("inspect_adb_ui", scope)).ok).toBe(true);
 });
 
 it("projects the runner deadline and names the next-call timeout control through MCP", async () => {
@@ -1738,6 +1754,68 @@ it("reconciles retained UI work before a non-UI call queued during discovery on 
     .map((line) => JSON.parse(line));
   expect(calls.at(-1).operation).toBe("stop_adb_app");
   expect(calls.at(-2)).toMatchObject({ operation: "forget" });
+});
+
+it("reconciles retained UI work before reset saves and clears the investigation", async () => {
+  const state = await fixture({
+    status_offline: true,
+    cancel_offline: true,
+  });
+  const { workspace, setMode } = state;
+  const harness = await createApplicationMcpHarness({
+    serverOptions: { environment: state.environment },
+  });
+  onTestFinished(async () => {
+    await setMode({});
+    await harness.close();
+  });
+  const first = await harness.client.callTool({
+    name: "inspect_adb_ui",
+    arguments: scope,
+  });
+  expect(parseMcpToolError(first).error.code).toBe("cleanup_incomplete");
+  const before = harness.session.immutableEvidenceBundle();
+  const checkpoint = workspace.path("checkpoint.json");
+  await writeFile(checkpoint, "caller checkpoint");
+
+  // While the device stays unreachable, reset must refuse before saving or
+  // clearing: the retained completion has nowhere to land yet.
+  const blocked = await harness.client.callTool({
+    name: "reset_investigation",
+    arguments: { save_path: checkpoint, overwrite: true },
+  });
+  expect(parseMcpToolError(blocked).error).toMatchObject({
+    code: "cleanup_incomplete",
+  });
+  expect(harness.session.immutableEvidenceBundle()).toEqual(before);
+  expect(await readFile(checkpoint, "utf8")).toBe("caller checkpoint");
+
+  // Once the device answers, reset first reconciles the retained request:
+  // its recovered action Evidence lands in the saved checkpoint, then the
+  // cleared records stay cleared instead of being repopulated by it later.
+  await setMode({});
+  const reset = await harness.client.callTool({
+    name: "reset_investigation",
+    arguments: { save_path: checkpoint, overwrite: true },
+  });
+  expect(reset.isError, JSON.stringify(reset)).not.toBe(true);
+  const saved = parseEvidenceBundle(
+    JSON.parse(await readFile(checkpoint, "utf8")),
+  );
+  expect(saved.records.map((record) => record.operation)).toContain(
+    "inspect_adb_ui",
+  );
+  expect(harness.session.immutableEvidenceBundle().records).toEqual([]);
+  const stopped = await harness.client.callTool({
+    name: "stop_adb_app",
+    arguments: scope,
+  });
+  expect(stopped.isError, JSON.stringify(stopped)).not.toBe(true);
+  expect(
+    harness.session
+      .immutableEvidenceBundle()
+      .records.map((record) => record.operation),
+  ).toEqual(["stop_adb_app"]);
 });
 
 it("cancels a non-UI admission wait without cancelling the active UI caller", async () => {

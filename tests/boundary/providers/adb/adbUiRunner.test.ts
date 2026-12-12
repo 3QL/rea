@@ -1816,6 +1816,38 @@ it("reconciles retained UI work before reset saves and clears the investigation"
       .immutableEvidenceBundle()
       .records.map((record) => record.operation),
   ).toEqual(["stop_adb_app"]);
+
+  // Reconciliation must stay repeatable: it does not consume the provider's
+  // one-shot close lease, so work retained in the next investigation is
+  // reconciled (and blocks reset) exactly like the first cycle.
+  await setMode({ status_offline: true, cancel_offline: true });
+  const second = await harness.client.callTool({
+    name: "inspect_adb_ui",
+    arguments: scope,
+  });
+  expect(parseMcpToolError(second).error.code).toBe("cleanup_incomplete");
+  const checkpointBeforeSecondBlock = await readFile(checkpoint, "utf8");
+  const blockedAgain = await harness.client.callTool({
+    name: "reset_investigation",
+    arguments: { save_path: checkpoint, overwrite: true },
+  });
+  expect(parseMcpToolError(blockedAgain).error).toMatchObject({
+    code: "cleanup_incomplete",
+  });
+  expect(await readFile(checkpoint, "utf8")).toBe(checkpointBeforeSecondBlock);
+  await setMode({});
+  const resetAgain = await harness.client.callTool({
+    name: "reset_investigation",
+    arguments: { save_path: checkpoint, overwrite: true },
+  });
+  expect(resetAgain.isError, JSON.stringify(resetAgain)).not.toBe(true);
+  const savedAgain = parseEvidenceBundle(
+    JSON.parse(await readFile(checkpoint, "utf8")),
+  );
+  expect(savedAgain.records.map((record) => record.operation)).toContain(
+    "inspect_adb_ui",
+  );
+  expect(harness.session.immutableEvidenceBundle().records).toEqual([]);
 });
 
 it("cancels a non-UI admission wait without cancelling the active UI caller", async () => {

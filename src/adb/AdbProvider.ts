@@ -414,14 +414,18 @@ export class AdbProvider {
    * late-evidence callback) before this settles, so an investigation reset
    * that joins this boundary saves that Evidence in the checkpoint it
    * belongs to, then clears it, instead of letting it repopulate the
-   * cleared records. Failure keeps the exact lease for the next retry.
+   * cleared records. Failure binds the still-live close lease for the next
+   * retry. The lease itself is not released here: it stays the provider
+   * close owner's one-shot release, so reconciliation remains repeatable
+   * for later investigations on this connection and final close still
+   * drains any UI work retained after the last reset.
    */
   async reconcileRetainedUiCleanup(
     operation: string,
   ): Promise<Result<null, AnalysisError>> {
     if (this.#uiCleanup.released) return ok(null);
     try {
-      await this.#uiCleanup.release();
+      await this.#ui.close();
       return ok(null);
     } catch (cause) {
       return err(

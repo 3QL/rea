@@ -388,18 +388,54 @@ export class AdbProvider {
     try {
       await this.#uiCleanup.release();
     } catch (cause) {
-      const error =
+      throw this.#bindUiCleanupFailure(
         cause instanceof AnalysisError
           ? cause
           : new ProviderCleanupError(
               ADB_PROVIDER_IDENTITY.id,
               this.#ui.pendingResources,
               { reason: errorMessage(cause) },
-              { cause },
-            );
-      this.#uiCleanup.bindCleanupError(error);
-      this.#cleanupRetryLeases.set(error, [this.#uiCleanup]);
-      throw error;
+              { cause, operation: "close_binary" },
+            ),
+      );
+    }
+  }
+
+  /** Bind one failed UI cleanup attempt to its exact retained lease for retry. */
+  #bindUiCleanupFailure(error: AnalysisError): AnalysisError {
+    this.#uiCleanup.bindCleanupError(error);
+    this.#cleanupRetryLeases.set(error, [this.#uiCleanup]);
+    return error;
+  }
+
+  /**
+   * Retry retained UI runner cleanup without closing the provider. A
+   * recovered completion records its late Evidence (through the provider's
+   * late-evidence callback) before this settles, so an investigation reset
+   * that joins this boundary saves that Evidence in the checkpoint it
+   * belongs to, then clears it, instead of letting it repopulate the
+   * cleared records. Failure keeps the exact lease for the next retry.
+   */
+  async reconcileRetainedUiCleanup(
+    operation: string,
+  ): Promise<Result<null, AnalysisError>> {
+    if (this.#uiCleanup.released) return ok(null);
+    try {
+      await this.#uiCleanup.release();
+      return ok(null);
+    } catch (cause) {
+      return err(
+        this.#bindUiCleanupFailure(
+          cause instanceof AnalysisError
+            ? cause
+            : new ProviderCleanupError(
+                ADB_PROVIDER_IDENTITY.id,
+                this.#ui.pendingResources,
+                { reason: errorMessage(cause) },
+                { cause, operation },
+              ),
+        ),
+      );
     }
   }
 

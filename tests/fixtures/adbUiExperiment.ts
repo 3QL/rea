@@ -24,6 +24,7 @@ export const registerAdbUiExperiment = (
       (input, options) => service.execute(contract.name, input, options),
       createLogger("mcp", "silent"),
       (evidence) => session.recordEvidence(evidence),
+      server.withAdmittedAnalysis,
     )(contract),
   );
 };

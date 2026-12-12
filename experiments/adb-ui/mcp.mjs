@@ -46,6 +46,7 @@ process.exitCode = await run({
           service.execute(contract.name, input, executionOptions),
         options?.logger ?? createLogger("mcp", "silent"),
         recordEvidence,
+        server.withAdmittedAnalysis,
       )(contract),
     );
     return server;
